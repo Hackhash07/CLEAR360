@@ -122,12 +122,17 @@ class ViewerDataLoader:
 
         # 1. Load RGB Point Cloud
         rgb_ply_path = self.pointcloud_dir / f"{frame_str}_{prefix}_clean.ply"
-        if not rgb_ply_path.exists():
+        # A generated textured mesh can drive the surround view on its own.
+        tex_verts, tex_faces, tex_uvs, tex_img = self._load_textured_mesh(frame_str, source)
+        if rgb_ply_path.exists():
+            pcd_rgb = o3d.io.read_point_cloud(str(rgb_ply_path))
+            pts_rgb = np.asarray(pcd_rgb.points, dtype=np.float32)
+            cols_rgb = np.asarray(pcd_rgb.colors, dtype=np.float32)
+        elif tex_verts is not None and len(tex_verts):
+            pts_rgb = np.empty((0, 3), dtype=np.float32)
+            cols_rgb = np.empty((0, 3), dtype=np.float32)
+        else:
             raise FileNotFoundError(f"RGB pointcloud not found: {rgb_ply_path}")
-
-        pcd_rgb = o3d.io.read_point_cloud(str(rgb_ply_path))
-        pts_rgb = np.asarray(pcd_rgb.points, dtype=np.float32)
-        cols_rgb = np.asarray(pcd_rgb.colors, dtype=np.float32)
         if len(cols_rgb) == 0:
             cols_rgb = np.ones((len(pts_rgb), 3), dtype=np.float32) * 0.7
 
@@ -175,9 +180,6 @@ class ViewerDataLoader:
         mesh_tag = "ground_truth" if source == "ground_truth" else "ai_calibrated"
         mesh_path = self.mesh_dir / f"{frame_str}_{mesh_tag}_mesh.ply"
         mesh_verts, mesh_faces, mesh_cols, mesh_norms = self._load_surface_mesh(mesh_path)
-
-        # 7. Load 3D Photorealistic Textured Mesh (M7.2)
-        tex_verts, tex_faces, tex_uvs, tex_img = self._load_textured_mesh(frame_str, source)
 
         scene_data = SceneData(
             frame_id=frame_id,

@@ -73,6 +73,7 @@ def generate_all_textured_meshes():
             # Save OBJ + MTL + PNG
             prefix_gt = f"{frame_str}_ground_truth"
             mesher.save_textured_mesh_obj(mesh_gt, TEX_OUT_DIR, name_prefix=prefix_gt)
+            np.save(TEX_OUT_DIR / f"{prefix_gt}_uvs.npy", mesh_gt.uvs)
 
             # Save PLY fallback
             mesher.save_textured_mesh_ply(mesh_gt, TEX_OUT_DIR / f"{prefix_gt}.ply")
@@ -99,6 +100,7 @@ def generate_all_textured_meshes():
 
             prefix_ai = f"{frame_str}_ai_calibrated"
             mesher.save_textured_mesh_obj(mesh_ai, TEX_OUT_DIR, name_prefix=prefix_ai)
+            np.save(TEX_OUT_DIR / f"{prefix_ai}_uvs.npy", mesh_ai.uvs)
             mesher.save_textured_mesh_ply(mesh_ai, TEX_OUT_DIR / f"{prefix_ai}.ply")
 
             print(f"  [AI] Reconstructed in {dt:.1f} ms: {len(mesh_ai.vertices):,} verts, "

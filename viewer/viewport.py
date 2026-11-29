@@ -37,11 +37,19 @@ class Clear360Viewport(QtWidgets.QWidget):
 
     CAMERA_PRESETS = {
         "chase": {"elevation": 18.0, "azimuth": -90.0, "distance": 7.5, "center": (0.0, 1.2, 0.7)},
-        "front": {"elevation": 14.0, "azimuth": 90.0, "distance": 7.5, "center": (0.0, 1.8, 0.7)},
-        "rear": {"elevation": 14.0, "azimuth": -90.0, "distance": 7.5, "center": (0.0, -1.8, 0.7)},
-        "left": {"elevation": 14.0, "azimuth": 180.0, "distance": 8.0, "center": (0.0, 0.0, 0.7)},
-        "right": {"elevation": 14.0, "azimuth": 0.0, "distance": 8.0, "center": (0.0, 0.0, 0.7)},
+        "front": {"elevation": 14.0, "azimuth": 180.0, "distance": 7.5, "center": (0.0, 1.8, 0.7)},
+        "rear": {"elevation": 14.0, "azimuth": 0.0, "distance": 7.5, "center": (0.0, -1.8, 0.7)},
+        "left": {"elevation": 14.0, "azimuth": -90.0, "distance": 8.0, "center": (0.0, 0.0, 0.7)},
+        "right": {"elevation": 14.0, "azimuth": 90.0, "distance": 8.0, "center": (0.0, 0.0, 0.7)},
         "top": {"elevation": 89.5, "azimuth": -90.0, "distance": 14.0, "center": (0.0, 0.0, 0.0)},
+    }
+
+    # With +Z up, the VisPy turntable starts on -Y and turns toward +X.
+    CLOSE_CORNERS = {
+        "close_front_left": (-1, 1, -135.0),
+        "close_front_right": (1, 1, 135.0),
+        "close_rear_left": (-1, -1, -45.0),
+        "close_rear_right": (1, -1, 45.0),
     }
 
     def __init__(self, parent: Optional[QtWidgets.QWidget] = None):
@@ -198,6 +206,7 @@ class Clear360Viewport(QtWidgets.QWidget):
     def set_scene_data(self, scene_data: SceneData):
         """Update viewport with new frame / source data."""
         self.current_scene = scene_data
+        self.visual_obj_untextured_mesh.visible = False
         self._update_textured_mesh()
         self._update_surface_mesh()
         self._update_point_cloud()
@@ -334,16 +343,8 @@ class Clear360Viewport(QtWidgets.QWidget):
         uvs = self.current_scene.textured_mesh_uvs
         tex = self.current_scene.textured_mesh_texture
 
-        self.visual_textured_mesh.set_data(vertices=verts, faces=faces, color="white")
-
         try:
-            from vispy.visuals.filters import TextureFilter
-            if self.texture_filter is None:
-                self.texture_filter = TextureFilter(texture=tex, texcoords=uvs)
-                self.visual_textured_mesh.attach(self.texture_filter)
-            else:
-                self.texture_filter.texture = tex
-                self.texture_filter.texcoords = uvs
+            self._set_textured_visual(vertices=verts, faces=faces, uvs=uvs, texture=tex)
         except Exception as e:
             print(f"Warning: TextureFilter update error: {e}")
 
@@ -623,21 +624,32 @@ class Clear360Viewport(QtWidgets.QWidget):
         name = preset_name.lower()
         if name == "reset":
             name = "chase"
-        if name not in self.CAMERA_PRESETS:
+        if name in self.CLOSE_CORNERS:
+            side, end, azimuth = self.CLOSE_CORNERS[name]
+            # Aim just beyond the bumper corner, between the body and the ground.
+            center = (
+                side * (self.vehicle_model.half_width + 0.45),
+                end * (self.vehicle_model.half_length + 0.45),
+                0.35,
+            )
+            elevation, distance = 36.0, 3.4
+        elif name in self.CAMERA_PRESETS:
+            cfg = self.CAMERA_PRESETS[name]
+            elevation, azimuth = cfg["elevation"], cfg["azimuth"]
+            distance, center = cfg["distance"], cfg["center"]
+        else:
             return
 
-        cfg = self.CAMERA_PRESETS[name]
-        self.view.camera.elevation = cfg["elevation"]
-        self.view.camera.azimuth = cfg["azimuth"]
-        self.view.camera.distance = cfg["distance"]
-        self.view.camera.center = cfg["center"]
+        camera = self.view.camera
+        camera.set_state(center=center, elevation=elevation, azimuth=azimuth, fov=50.0)
+        camera.distance = distance
         self.request_update()
 
     def render_offscreen(self) -> np.ndarray:
         """Render high-resolution frame image (RGBA uint8)."""
         return self.canvas.render()
 
-    def _set_photogrammetry_texture(
+    def _set_textured_visual(
         self,
         *,
         vertices: np.ndarray,
@@ -645,7 +657,7 @@ class Clear360Viewport(QtWidgets.QWidget):
         uvs: np.ndarray,
         texture: np.ndarray,
     ) -> None:
-        """Attach an unlit, source-colour texture atlas to the external mesh visual."""
+        """Attach a source-colour texture atlas to the unlit mesh visual."""
         from vispy.visuals.filters import TextureFilter
 
         self.visual_textured_mesh.set_data(
@@ -653,8 +665,7 @@ class Clear360Viewport(QtWidgets.QWidget):
             faces=faces,
             color="white",
         )
-        # VisPy's texture upload uses a bottom-origin image array; OBJ/GLB UVs
-        # have already been normalized to the matching bottom-left convention.
+        # Bottom-origin UVs require the first uploaded row to be the atlas bottom.
         texture_rgb = np.ascontiguousarray(np.flipud(texture))
         if self.texture_filter is None:
             self.texture_filter = TextureFilter(
@@ -696,7 +707,7 @@ class Clear360Viewport(QtWidgets.QWidget):
                 uvs = loaded_obj.uvs
                 # The photogrammetry atlas already contains scene illumination.
                 # This visual is unlit (shading=None); do not multiply it by normals.
-                self._set_photogrammetry_texture(
+                self._set_textured_visual(
                     vertices=verts,
                     faces=faces,
                     uvs=uvs,
@@ -760,7 +771,7 @@ class Clear360Viewport(QtWidgets.QWidget):
                 loaded_glb = load_textured_glb(path)
                 all_vertices = loaded_glb.all_vertices
                 if loaded_glb.texture is not None and len(loaded_glb.faces):
-                    self._set_photogrammetry_texture(
+                    self._set_textured_visual(
                         vertices=loaded_glb.vertices,
                         faces=loaded_glb.faces,
                         uvs=loaded_glb.uvs,

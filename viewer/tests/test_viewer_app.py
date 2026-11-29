@@ -2,6 +2,7 @@
 viewer/tests/test_viewer_app.py — Integration Tests for Main Application Window
 """
 
+import numpy as np
 import pytest
 from PySide6 import QtWidgets, QtCore, QtGui
 from viewer.app import Clear360ViewerWindow
@@ -20,6 +21,8 @@ def viewer_window(qapp):
     qapp.processEvents()
     yield win
     win.close()
+    win.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 def test_app_window_initial_state(viewer_window):
@@ -28,6 +31,40 @@ def test_app_window_initial_state(viewer_window):
     assert viewer_window.viewport.current_scene is not None
     assert viewer_window.info_panel.obstacles is not None
     assert len(viewer_window.info_panel.obstacles) > 0
+
+
+@pytest.mark.parametrize(
+    ("label", "side", "end"),
+    [
+        ("Front Left", -1, 1),
+        ("Front Right", 1, 1),
+        ("Rear Left", -1, -1),
+        ("Rear Right", 1, -1),
+    ],
+)
+def test_close_view_buttons_restore_corner_perspective(viewer_window, label, side, end):
+    panel = viewer_window.control_panel
+    button = next(
+        button for button in panel.grp_close_views.findChildren(QtWidgets.QPushButton)
+        if button.text() == label
+    )
+    viewport = viewer_window.viewport
+    camera = viewport.view.camera
+    camera.fov = 75
+    camera.distance = 10
+    camera.center = (0, 0, 0)
+    button.click()
+
+    assert viewport.vis_mode == "driver"
+    assert camera.fov == pytest.approx(50)
+    assert camera.distance < 4
+    assert camera.center[0] * side > viewport.vehicle_model.half_width
+    assert camera.center[1] * end > viewport.vehicle_model.half_length
+    eye = np.asarray(camera.transform.map((0, 0, 0)))[:3]
+    offset = eye - camera.center
+    assert offset[0] * side > 0
+    assert offset[1] * end > 0
+    assert offset[2] > 0
 
 
 def test_frame_switching(viewer_window, qapp):

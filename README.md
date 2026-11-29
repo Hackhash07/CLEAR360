@@ -27,6 +27,7 @@ The application provides three operating modes via the top mode selector bar:
 
 - **MODE 1: Automotive Surround**
   - **Driver View (`D`)**: Clean, photorealistic cockpit perspective displaying the textured 3D ground, walls, and surroundings without engineering clutter.
+  - **Close Views**: Select Front Left, Front Right, Rear Left, or Rear Right to frame a bumper corner and the ground beside it. Each button restores its starting angle and zoom. These views use the selected automotive scene and its existing textures.
   - **Surface View**: Continuous surface mesh with photographic UV texture mapping.
 - **MODE 2: Phone Photo 3D World**
   - Ingests photographs (`.jpg`, `.jpeg`, `.png`, `.heic`, and supported image formats) of one static scene.
@@ -48,6 +49,9 @@ The application provides three operating modes via the top mode selector bar:
 python scripts/generate_textured_meshes.py
 ```
 Outputs textured OBJ+MTL+PNG and binary UV cache PLY models to `data/textured_meshes/`.
+With the included simulation inputs, this command also generates the PLY, UV cache,
+and texture required by **Automotive Surround → Close Views**. Launch the viewer
+with `python -m viewer.app` and select a corner.
 
 ### 3.2 Smartphone Photogrammetry Experiments (M7.3)
 ```bash

@@ -65,6 +65,23 @@ class ViewerControlPanel(QtWidgets.QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
+        self.grp_close_views = QtWidgets.QGroupBox("Close Views")
+        close_views_layout = QtWidgets.QGridLayout(self.grp_close_views)
+        corners = (
+            ("Front Left", "close_front_left"),
+            ("Front Right", "close_front_right"),
+            ("Rear Left", "close_rear_left"),
+            ("Rear Right", "close_rear_right"),
+        )
+        for index, (label, preset) in enumerate(corners):
+            button = QtWidgets.QPushButton(label)
+            button.clicked.connect(
+                lambda checked=False, preset=preset: self.preset_selected.emit(preset)
+            )
+            row, column = divmod(index, 2)
+            close_views_layout.addWidget(button, row, column)
+        layout.addWidget(self.grp_close_views)
+
         # ---------------------------------------------------------------------
         # 0. Primary Visualization Mode Group (M7.1)
         # ---------------------------------------------------------------------

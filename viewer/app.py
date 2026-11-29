@@ -177,6 +177,7 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
         self._init_ui()
         self._connect_signals()
         self._setup_fps_timer()
+        self._set_app_mode("surround")
         self._load_current_scene()
 
     def _init_ui(self):
@@ -266,6 +267,7 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
 
     def _set_app_mode(self, mode: str):
         """Switch between the 3 main application capabilities."""
+        returning_from_phone = self.btn_mode_phone.isChecked()
         if mode == "surround":
             self.btn_mode_surround.setChecked(True)
             self.btn_mode_surround.setStyleSheet("background-color: #0369a1; color: #ffffff; font-weight: bold; padding: 6px 14px;")
@@ -276,9 +278,13 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
 
             self.phone_panel.hide()
             self.control_panel.show()
+            self.control_panel.grp_close_views.show()
             self.info_panel.show()
             self.control_panel.combo_vis_mode.setCurrentIndex(3)  # driver
             self.viewport.set_visualization_mode("driver")
+            if returning_from_phone:
+                self._load_current_scene()
+                self.viewport.set_camera_preset("chase")
 
         elif mode == "phone":
             self.btn_mode_phone.setChecked(True)
@@ -302,9 +308,16 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
 
             self.phone_panel.hide()
             self.control_panel.show()
+            self.control_panel.grp_close_views.hide()
             self.info_panel.show()
             self.control_panel.combo_vis_mode.setCurrentIndex(2)  # semantic_occupancy
             self.viewport.set_visualization_mode("semantic_occupancy")
+
+    def _on_camera_preset(self, preset: str):
+        if preset in self.viewport.CLOSE_CORNERS:
+            visualization = self.control_panel.combo_vis_mode
+            visualization.setCurrentIndex(visualization.findData("driver"))
+        self.viewport.set_camera_preset(preset)
 
     def _connect_signals(self):
         """Bind events between Control Panel, Viewport, and Info Panel."""
@@ -321,7 +334,7 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
         self.control_panel.bboxes_toggled.connect(self.viewport.set_bboxes_visible)
         self.control_panel.clearance_line_toggled.connect(self.viewport.set_clearance_line_visible)
         self.control_panel.grid_toggled.connect(self.viewport.set_grid_visible)
-        self.control_panel.preset_selected.connect(self.viewport.set_camera_preset)
+        self.control_panel.preset_selected.connect(self._on_camera_preset)
 
         # Viewport <-> Info Panel two-way obstacle selection
         self.viewport.obstacle_selected.connect(self.info_panel.select_obstacle)
