@@ -15,7 +15,8 @@ scene.add(new THREE.AmbientLight(0xffffff,.92));const sun=new THREE.DirectionalL
 const bowl=new THREE.PlaneGeometry(20,24,180,216), pos=bowl.attributes.position;
 for(let i=0;i<pos.count;i++){const d=Math.hypot(Math.max(Math.abs(pos.getX(i))-.9,0),Math.max(Math.abs(pos.getY(i))-2.15,0));pos.setZ(i,Math.min(4.5,.13*Math.max(d-2.8,0)**2)-.012)}
 const tex=new THREE.TextureLoader().load('data:image/jpeg;base64,'+data.atlas,()=>draw());tex.anisotropy=Math.min(8,gl.capabilities.getMaxAnisotropy());
-scene.add(new THREE.Mesh(bowl,new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide})));
+const groundMaterial=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide});
+scene.add(new THREE.Mesh(bowl,groundMaterial));
 let yaw=2.5,pitch=.72,dist=9;
 function draw(){cam.position.set(dist*Math.sin(yaw)*Math.cos(pitch),dist*Math.cos(yaw)*Math.cos(pitch),.45+dist*Math.sin(pitch));cam.lookAt(0,0,.45);gl.render(scene,cam)}
 function resize(){gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();draw()}onresize=resize;
@@ -25,4 +26,47 @@ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e
 canvas.onpointermove=e=>{if(last){yaw+=(e.clientX-last[0])*.008;pitch=Math.max(.29,Math.min(1.569,pitch+(e.clientY-last[1])*.006));last=[e.clientX,e.clientY];draw()}};
 canvas.onlostpointercapture=()=>last=null;
 canvas.onwheel=e=>{e.preventDefault();dist=Math.min(17,Math.max(5,dist*Math.exp(e.deltaY*.001)));draw()};resize();
+</script><script type="text/plain" id="stereo-worker">
+/* STEREO */
+onmessage = event => postMessage(recoverObstacleSurfaces(event.data));
+</script><script>
+async function reconstructObstacles() {
+  const observations=[], textures=new Map();
+  for(const meta of data.cameras){
+    const image=new Image(); image.src='data:image/jpeg;base64,'+meta.jpeg;
+    await image.decode();
+    const raster=document.createElement('canvas'), scale=Math.min(1,240/Math.max(...meta.size));
+    raster.width=Math.max(1,Math.round(meta.size[0]*scale));raster.height=Math.max(1,Math.round(meta.size[1]*scale));
+    const ctx=raster.getContext('2d');ctx.drawImage(image,0,0,raster.width,raster.height);
+    const pixels=ctx.getImageData(0,0,raster.width,raster.height).data;
+    const gray=new Uint8Array(raster.width*raster.height);
+    for(let i=0;i<gray.length;i++)gray[i]=.299*pixels[4*i]+.587*pixels[4*i+1]+.114*pixels[4*i+2];
+    const sx=raster.width/meta.size[0],sy=raster.height/meta.size[1], [fx,fy,cx,cy]=meta.intrinsics;
+    const {jpeg,...calibration}=meta;
+    observations.push({...calibration,gray,w:raster.width,h:raster.height,K:[fx*sx,fy*sy,(cx+.5)*sx-.5,(cy+.5)*sy-.5]});
+    textures.set(meta.file,image);
+  }
+  const url=URL.createObjectURL(new Blob([document.querySelector('#stereo-worker').textContent],{type:'text/javascript'}));
+  const worker=new Worker(url);
+  function finish(){worker.terminate();URL.revokeObjectURL(url)}
+  worker.onerror=finish;
+  worker.onmessage=({data:{patches,keep,width,height}})=>{
+    if(patches.length){
+      const alpha=new THREE.DataTexture(keep,width,height,THREE.LuminanceFormat);
+      alpha.flipY=true;alpha.needsUpdate=true;
+      groundMaterial.alphaMap=alpha;groundMaterial.alphaTest=.5;groundMaterial.needsUpdate=true;
+    }
+    for(const patch of patches){
+      const geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.Float32BufferAttribute(patch.positions,3));
+      geometry.setAttribute('uv',new THREE.Float32BufferAttribute(patch.uv,2));
+      geometry.setIndex(patch.indices);
+      const map=new THREE.Texture(textures.get(patch.name));map.needsUpdate=true;
+      scene.add(new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide})));
+    }
+    finish();draw();
+  };
+  worker.postMessage(observations,observations.map(c=>c.gray.buffer));
+}
+reconstructObstacles().catch(error=>console.warn('Stereo reconstruction unavailable',error));
 </script></html>

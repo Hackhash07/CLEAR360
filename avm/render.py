@@ -112,7 +112,18 @@ def main():
     scene=dict(label=rig['label'], positions=packed(model.vertices,'<f4'),indices=packed(model.faces,'<u4'),
                colors=packed(model.visual.vertex_colors[:,:3],'u1'),
                atlas=base64.b64encode(cv2.imencode('.jpg',atlas,[cv2.IMWRITE_JPEG_QUALITY,94])[1]).decode())
+    scene["cameras"] = []
+    for cam in rig["cameras"]:
+        matrix = np.asarray(cam["world_to_camera"])
+        inverse = np.linalg.inv(matrix[:, :3])
+        image = cv2.imread(str(folder / cam["file"]))
+        scale = min(1., 960 / max(image.shape[:2]))
+        image = cv2.resize(image, (max(1,round(image.shape[1]*scale)), max(1,round(image.shape[0]*scale))), interpolation=cv2.INTER_AREA)
+        jpeg = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 93])[1]
+        scene["cameras"].append({**cam, "inverse": inverse.tolist(),
+            "center": (-inverse @ matrix[:, 3]).tolist(), "jpeg": base64.b64encode(jpeg).decode()})
     html=(HERE/'orbit.html').read_text().replace('/* THREE */',three.read_text()).replace('/* DATA */',json.dumps(scene).replace('<','\\u003c'))
+    html = html.replace("/* STEREO */", (HERE/'stereo.js').read_text())
     licenses = (HERE/'SAMPLE-LICENSE').read_text() + '\n' + (HERE/'THREE-LICENSE').read_text()
     args.output.write_text(html + '<!--\n' + licenses + '\n-->')
     print(args.output.resolve())
