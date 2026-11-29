@@ -37,6 +37,9 @@ dev = [
     "ruff>=0.4",
 ]
 
+[tool.setuptools.package-data]
+viewer = ["creta_2022_white.ply"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 exclude = ["data*", "weights*", "assets*", "docs*", "scripts*"]
