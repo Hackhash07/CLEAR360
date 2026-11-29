@@ -1,7 +1,8 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CLEAR360 · Surround</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#111a20;color:#f0f5f4;font:16px system-ui}canvas{display:block;width:100vw;height:100vh;touch-action:none;cursor:grab}header,footer{position:fixed;background:#101a20ed;border:1px solid #455359;border-radius:14px;padding:12px 18px;left:16px}header{top:16px}footer{bottom:16px;max-width:calc(100% - 32px)}strong{font-size:20px}small{display:block;color:#b8c8cb;margin-top:4px}button{border:1px solid #577077;background:#233338;color:white;border-radius:8px;padding:7px 11px;margin:3px;cursor:pointer}
-</style><header><strong>CLEAR360 Surround</strong><small id="source"></small></header><footer><nav></nav><small>Drag to orbit · Scroll to zoom · Projected imagery · Obstacle clearance unknown</small></footer>
+aside{position:fixed;right:16px;top:16px;width:min(330px,44vw);padding:12px;background:#101a20f5;border:1px solid #577077;border-radius:12px}figure{position:relative;margin:8px 0 0}figure img{display:block;width:100%;border-radius:6px}#mark{position:absolute;width:18px;height:18px;border:2px solid #7affde;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #111}select{max-width:100%;background:#233338;color:white;padding:5px}aside button{float:right}#inspect[aria-pressed=true]{background:#116655}@media(max-width:640px){aside{top:auto;bottom:115px;width:60vw}}
+</style><header><strong>CLEAR360 Surround</strong><small id="source"></small></header><aside hidden><button id="close" aria-label="Close camera detail">×</button><strong>Camera detail</strong><small id="hint"></small><select id="cameras" aria-label="Source camera"></select><figure><img id="raw" alt="Original camera perspective"><i id="mark"></i></figure></aside><footer><nav><button id="inspect" aria-pressed="false">Inspect surroundings</button></nav><small>Drag to orbit · Scroll to zoom · Projected imagery · Obstacle clearance unknown</small></footer>
 <script>/* THREE */</script><script>
 const data=/* DATA */;
 document.querySelector('#source').textContent=data.label;
@@ -15,7 +16,7 @@ scene.add(new THREE.AmbientLight(0xffffff,.92));const sun=new THREE.DirectionalL
 const bowl=new THREE.PlaneGeometry(20,24,180,216), pos=bowl.attributes.position;
 for(let i=0;i<pos.count;i++){const d=Math.hypot(Math.max(Math.abs(pos.getX(i))-.9,0),Math.max(Math.abs(pos.getY(i))-2.15,0));pos.setZ(i,Math.min(4.5,.13*Math.max(d-2.8,0)**2)-.012)}
 const tex=new THREE.TextureLoader().load('data:image/jpeg;base64,'+data.atlas,()=>draw());tex.anisotropy=Math.min(8,gl.capabilities.getMaxAnisotropy());
-scene.add(new THREE.Mesh(bowl,new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide})));
+const surroundings=new THREE.Mesh(bowl,new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide}));scene.add(surroundings);
 let yaw=2.5,pitch=.72,dist=9;
 function draw(){cam.position.set(dist*Math.sin(yaw)*Math.cos(pitch),dist*Math.cos(yaw)*Math.cos(pitch),.45+dist*Math.sin(pitch));cam.lookAt(0,0,.45);gl.render(scene,cam)}
 function resize(){gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();draw()}onresize=resize;
@@ -25,4 +26,63 @@ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e
 canvas.onpointermove=e=>{if(last){yaw+=(e.clientX-last[0])*.008;pitch=Math.max(.29,Math.min(1.569,pitch+(e.clientY-last[1])*.006));last=[e.clientX,e.clientY];draw()}};
 canvas.onlostpointercapture=()=>last=null;
 canvas.onwheel=e=>{e.preventDefault();dist=Math.min(17,Math.max(5,dist*Math.exp(e.deltaY*.001)));draw()};resize();
+
+// Reproject the selected display surface point. Its image position is an
+// observation along a ray; it does not establish the object's actual depth.
+function imageSample(camera, point) {
+  const m=camera.world_to_camera;
+  const [a,b,c]=m.map(row=>row[0]*point.x+row[1]*point.y+row[2]*point.z+row[3]);
+  if(c<=0) return null;
+  const radius=Math.hypot(a,b), theta=Math.atan2(radius,c);
+  let scale=1/c;
+  if(camera.model==='fisheye'){
+    const [k1,k2,k3,k4]=camera.distortion, t=theta*theta;
+    scale=radius===0?0:theta*(1+t*(k1+t*(k2+t*(k3+t*k4))))/radius;
+  }
+  const [fx,fy,cx,cy]=camera.intrinsics, [w,h]=camera.size;
+  const u=fx*a*scale+cx, v=fy*b*scale+cy;
+  const margin=Math.min(u,v,w-1-u,h-1-v);
+  if(margin<=0) return null;
+  const [ox,oy]=camera.center;
+  const lateral=Math.abs(ox/.9)>Math.abs(oy/2.15);
+  const outward=lateral?(point.x-ox)*Math.sign(ox):(point.y-oy)*Math.sign(oy);
+  if(outward<-.03) return null;
+  const weight=Math.min(1,margin/24)*Math.cos(theta)**4;
+  return weight<1e-5?null:{camera,x:(u+.5)/w,y:(v+.5)/h,weight};
+}
+const panel=document.querySelector('aside'), inspect=document.querySelector('#inspect');
+const cameraList=document.querySelector('#cameras'), mark=document.querySelector('#mark');
+let inspecting=false, samples=[], press;
+function toggleInspect(active){
+  inspecting=active;inspect.setAttribute('aria-pressed',String(active));panel.hidden=!active;
+  if(active) showSamples([]);
+}
+function showSamples(matches){
+  samples=matches;cameraList.replaceChildren();
+  document.querySelector('figure').hidden=!samples.length;
+  cameraList.hidden=!samples.length;
+  document.querySelector('#hint').textContent=samples.length?'Ring marks the selected projection in the camera image.':'Select visible ground or surroundings in the 3D view.';
+  for(const [index,item] of samples.entries())cameraList.add(new Option(item.camera.file,String(index)));
+  if(samples.length) displaySample();
+}
+function displaySample(){
+  const s=samples[cameraList.selectedIndex];
+  document.querySelector('#raw').src='data:image/jpeg;base64,'+s.camera.jpeg;
+  mark.style.left=(100*s.x)+'%';mark.style.top=(100*s.y)+'%';
+}
+inspect.onclick=()=>toggleInspect(!inspecting);
+document.querySelector('#close').onclick=()=>toggleInspect(false);
+cameraList.onchange=displaySample;
+canvas.addEventListener('pointerdown',e=>{press=[e.clientX,e.clientY]});
+canvas.addEventListener('pointerup',e=>{
+  if(!inspecting||!press||Math.hypot(e.clientX-press[0],e.clientY-press[1])>5)return;
+  const rect=canvas.getBoundingClientRect(), ray=new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height),cam);
+  const hit=ray.intersectObjects(scene.children,false)[0];
+  if(hit?.object!==surroundings){showSamples([]);return}
+  const point=hit.point.clone();point.z+=.012;
+  const matches=data.cameras.map(c=>imageSample(c,point)).filter(Boolean).sort((a,b)=>b.weight-a.weight);
+  showSamples(matches);
+  if(!matches.length)document.querySelector('#hint').textContent='No camera coverage at this projection.';
+});
 </script></html>

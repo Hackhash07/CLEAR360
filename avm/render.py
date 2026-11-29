@@ -66,6 +66,10 @@ def bake(rig, folder, width=1200):
     z = surface(x,y)
     total = np.zeros(x.shape + (3,), 'f')
     weights = np.zeros_like(x)
+    # Keep the most central observation for overlap areas where averaging would
+    # superimpose incompatible edges from upright objects at different depths.
+    strongest = np.zeros_like(x)
+    preferred = np.zeros(x.shape + (3,), np.uint8)
     for cam in rig["cameras"]:
         image = cv2.imread(str(folder / cam["file"]))
         if image is None or list(image.shape[1::-1]) != cam["size"]:
@@ -86,9 +90,20 @@ def bake(rig, folder, width=1200):
             old = total[overlap]/weights[overlap,None]
             gain = np.clip(np.mean(old)/max(np.mean(color[overlap]),1),.85,1.18)
             color *= gain
+        better = weight > strongest
+        preferred[better] = np.clip(color[better], 0, 255).astype(np.uint8)
+        np.maximum(weight, strongest, out=strongest)
         total += color*weight[:,:,None]
         weights += weight
     rgb = np.clip(total/np.maximum(weights[:,:,None],1e-8),0,255).astype('uint8')
+    # Use a smooth transition so small exposure differences keep the original blend.
+    # Work in strips to bound temporary memory on integrated-memory machines.
+    for start in range(0, len(rgb), 96):
+        block = rgb[start:start+96]
+        best = preferred[start:start+96].astype('f')
+        difference = np.max(np.abs(best - block), axis=2)
+        mix = np.clip((difference - 12) / 32, 0, 1)[:, :, None]
+        block[:] = np.rint(block + mix * (best - block)).astype(np.uint8)
     rgb[weights<1e-5] = [47,43,39]
     return rgb
 
@@ -112,6 +127,16 @@ def main():
     scene=dict(label=rig['label'], positions=packed(model.vertices,'<f4'),indices=packed(model.faces,'<u4'),
                colors=packed(model.visual.vertex_colors[:,:3],'u1'),
                atlas=base64.b64encode(cv2.imencode('.jpg',atlas,[cv2.IMWRITE_JPEG_QUALITY,94])[1]).decode())
+    scene["cameras"] = []
+    for camera in rig["cameras"]:
+        original = cv2.imread(str(folder / camera["file"]))
+        height, width = original.shape[:2]
+        scale = min(1, 960 / max(height, width))
+        preview = cv2.resize(original, (max(1, round(width*scale)), max(1, round(height*scale))), interpolation=cv2.INTER_AREA)
+        encoded = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 88])[1]
+        matrix = np.asarray(camera["world_to_camera"])
+        center = -np.linalg.solve(matrix[:, :3], matrix[:, 3])
+        scene["cameras"].append({**camera, "center": center.tolist(), "jpeg": base64.b64encode(encoded).decode()})
     html=(HERE/'orbit.html').read_text().replace('/* THREE */',three.read_text()).replace('/* DATA */',json.dumps(scene).replace('<','\\u003c'))
     licenses = (HERE/'SAMPLE-LICENSE').read_text() + '\n' + (HERE/'THREE-LICENSE').read_text()
     args.output.write_text(html + '<!--\n' + licenses + '\n-->')
