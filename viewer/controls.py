@@ -9,6 +9,7 @@ Provides responsive, automotive-styled controls:
   - Visual semantic legend
 """
 
+from pathlib import Path
 from typing import Optional
 from PySide6 import QtWidgets, QtCore, QtGui
 
@@ -36,6 +37,11 @@ class ViewerControlPanel(QtWidgets.QWidget):
         super().__init__(parent)
         self.setFixedWidth(300)
         self._init_ui()
+
+    def _open_surround_photos(self):
+        path = Path(__file__).with_name("four-camera.html")
+        if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path))):
+            QtWidgets.QMessageBox.warning(self, "Surround photos", f"Open {path} in a browser.")
 
     def _init_ui(self):
         main_layout = QtWidgets.QVBoxLayout(self)
@@ -80,6 +86,9 @@ class ViewerControlPanel(QtWidgets.QWidget):
             )
             row, column = divmod(index, 2)
             close_views_layout.addWidget(button, row, column)
+        photo_button = QtWidgets.QPushButton("Open four-camera photos")
+        photo_button.clicked.connect(self._open_surround_photos)
+        close_views_layout.addWidget(photo_button, 2, 0, 1, 2)
         layout.addWidget(self.grp_close_views)
 
         # ---------------------------------------------------------------------

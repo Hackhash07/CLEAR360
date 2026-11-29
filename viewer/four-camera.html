@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLEAR360 · Surround photos</title>
+<style>
+* {box-sizing:border-box}
+:root {color-scheme:dark;font:16px Inter,system-ui,sans-serif;background:#101617;color:#edf3ef}
+body {max-width:1450px;margin:auto;padding:clamp(14px,3vw,44px)}
+header,nav,.bar {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header {justify-content:space-between} h1 {margin:0;font-size:clamp(24px,4vw,42px);letter-spacing:-.04em}
+p,output {color:#b6c4be} nav {padding:8px 0 24px} select,button {font:inherit;color:inherit;background:#25312d;border:1px solid #566961;padding:8px 12px;border-radius:7px;cursor:pointer}
+main {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article {min-width:0;border:1px solid #3c4b45;border-radius:12px;overflow:hidden;background:#18201d}
+.bar {padding:12px 16px;justify-content:space-between}
+h2 {font-size:18px;margin:0} figure {margin:0;background:#0b0f0e;display:grid;place-items:center;height:clamp(180px,30vh,440px)}
+figure img {width:100%;height:100%;object-fit:contain;min-height:0;min-width:0}
+figure span {color:#a2b3ab}
+main.single {grid-template-columns:1fr} .single figure {height:65vh}
+[hidden] {display:none!important}
+@media(max-width:650px){main {grid-template-columns:1fr}}
+</style>
+<header><h1>Surround photos</h1><output id="count">0 of 4 loaded</output></header>
+<p>Choose photos taken at the same stop, facing outward. Left and right follow the driver's orientation facing forward.</p>
+<nav><label for="view">View</label><select id="view"></select></nav>
+<main id="panels"></main>
+<p>Camera images retain their original lens perspective. Obstacle distance and areas outside the images are unknown.</p>
+<script>
+const directions = ['Front','Right','Rear','Left'];
+const groups = new Map([['All cameras',directions], ...directions.map(d => [d,[d]]),
+  ['Front left',['Front','Left']], ['Front right',['Front','Right']],
+  ['Rear left',['Rear','Left']], ['Rear right',['Rear','Right']]]);
+const view = document.querySelector('#view'), panels = document.querySelector('#panels');
+for (const name of groups.keys()) view.add(new Option(name,name));
+const loaded = new Set();
+for (const direction of directions) {
+  const card = document.createElement('article');
+  card.dataset.direction = direction;
+  card.innerHTML = '<div class="bar"><h2></h2><button>Choose photo</button><input hidden type="file" accept="image/*"></div><figure><span role="status">No photo loaded</span></figure><output class="error" role="status"></output>';
+  panels.append(card);
+  card.querySelector('h2').textContent = direction;
+  const input=card.querySelector('input'), button=card.querySelector('button');
+  button.setAttribute('aria-label','Choose '+direction.toLowerCase()+' photo');
+  button.onclick = () => input.click();
+  let currentURL, revision=0;
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    const request=++revision, url=URL.createObjectURL(file), image=new Image();
+    input.value='';
+    image.alt=direction+' camera'; image.src=url;
+    const error=card.querySelector('.error');
+    try {
+      await image.decode();
+      if (request !== revision) { URL.revokeObjectURL(url); return; }
+      card.querySelector('figure').replaceChildren(image);
+      if (currentURL) URL.revokeObjectURL(currentURL);
+      currentURL=url; error.textContent=''; button.textContent='Replace photo';
+      loaded.add(direction);
+      document.querySelector('#count').textContent=loaded.size+' of 4 loaded';
+    } catch {
+      URL.revokeObjectURL(url);
+      if (request === revision) error.textContent='Could not read this image. Choose a JPEG or PNG.';
+    }
+  };
+}
+view.onchange = () => {
+  const selected=groups.get(view.value);
+  panels.classList.toggle('single',selected.length===1);
+  for (const card of panels.children) card.hidden=!selected.includes(card.dataset.direction);
+};
+</script>
+</html>
