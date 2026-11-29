@@ -208,6 +208,29 @@ class ViewerDataLoader:
         self._cache[cache_key] = scene_data
         return scene_data
 
+    def load_courtyard(self) -> SceneData:
+        """Load the complete authored parking scene used in the surround demo."""
+        key = ("courtyard", "demo")
+        if key in self._cache:
+            return self._cache[key]
+        folder = Path(__file__).with_name("courtyard")
+        texture = cv2.imread(str(folder / "atlas.jpg"))
+        if texture is None:
+            raise FileNotFoundError(folder / "atlas.jpg")
+        empty = np.empty((0, 3), dtype=np.float32)
+        with np.load(folder / "parking.npz", allow_pickle=False) as mesh:
+            scene = SceneData(
+                frame_id=0, source="demo", scenario_id="courtyard",
+                points_rgb=empty, colors_rgb=empty, points_semantic=empty,
+                colors_semantic=empty, occupancy_occupied_points=empty,
+                occupancy_free_points=empty, obstacles=[], scene_metadata={},
+                textured_mesh_vertices=mesh["vertices"], textured_mesh_faces=mesh["faces"],
+                textured_mesh_uvs=mesh["uv"],
+                textured_mesh_texture=cv2.cvtColor(texture, cv2.COLOR_BGR2RGB),
+            )
+        self._cache[key] = scene
+        return scene
+
     def load_scenario(self, scenario_id: str, source: str = "ai_calibrated", force_reload: bool = False) -> SceneData:
         """
         Load complete 3D scene data for one of the 10 M8 test scenarios.

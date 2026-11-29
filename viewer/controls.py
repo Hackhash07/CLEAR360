@@ -162,7 +162,7 @@ class ViewerControlPanel(QtWidgets.QWidget):
         # ---------------------------------------------------------------------
         # 2b. M8 Benchmark Scenarios Group
         # ---------------------------------------------------------------------
-        grp_scenario = QtWidgets.QGroupBox("M8 Benchmark Scenarios")
+        grp_scenario = QtWidgets.QGroupBox("Parking Scene")
         grp_scen_layout = QtWidgets.QVBoxLayout(grp_scenario)
         grp_scen_layout.setSpacing(6)
 
@@ -178,6 +178,8 @@ class ViewerControlPanel(QtWidgets.QWidget):
         self.combo_scenario.addItem("08: Partially Occluded", "scenario_08_partially_occluded")
         self.combo_scenario.addItem("09: T-Junction 90° Turn", "scenario_09_t_junction_turn")
         self.combo_scenario.addItem("10: Construction Zone", "scenario_10_construction_zone")
+        self.combo_scenario.addItem("Parking courtyard (demo)", "courtyard")
+        self.combo_scenario.setCurrentIndex(self.combo_scenario.findData("courtyard"))
         self.combo_scenario.currentIndexChanged.connect(self._on_scenario_changed)
         grp_scen_layout.addWidget(self.combo_scenario)
         layout.addWidget(grp_scenario)

@@ -166,7 +166,7 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
         # Initialize data loader and state
         self.data_loader = ViewerDataLoader(data_dir=data_dir)
         self.current_frame_id = 0
-        self.current_scenario_id: Optional[str] = None
+        self.current_scenario_id: Optional[str] = "courtyard"
         self.current_source = "ground_truth"
 
         # Performance monitoring state
@@ -279,7 +279,7 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
             self.phone_panel.hide()
             self.control_panel.show()
             self.control_panel.grp_close_views.show()
-            self.info_panel.show()
+            self.info_panel.setVisible(self.current_scenario_id != "courtyard")
             self.control_panel.combo_vis_mode.setCurrentIndex(3)  # driver
             self.viewport.set_visualization_mode("driver")
             if returning_from_phone:
@@ -309,6 +309,9 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
             self.phone_panel.hide()
             self.control_panel.show()
             self.control_panel.grp_close_views.hide()
+            if self.current_scenario_id == "courtyard":
+                scenes = self.control_panel.combo_scenario
+                scenes.setCurrentIndex(scenes.findData("default"))
             self.info_panel.show()
             self.control_panel.combo_vis_mode.setCurrentIndex(2)  # semantic_occupancy
             self.viewport.set_visualization_mode("semantic_occupancy")
@@ -437,6 +440,23 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
     def _load_current_scene(self):
         """Load 3D scene data and propagate to Viewport and Info Panel."""
         try:
+            demo = self.current_scenario_id == "courtyard"
+            panel = self.control_panel
+            for control in (panel.combo_source, panel.combo_frame, panel.btn_prev_frame,
+                            panel.btn_next_frame, panel.combo_vis_mode):
+                control.setEnabled(not demo)
+            panel.lbl_pipeline_badge.setVisible(not demo)
+            self.info_panel.setVisible(not demo)
+            if demo:
+                panel.combo_vis_mode.setCurrentIndex(panel.combo_vis_mode.findData("driver"))
+                self.viewport.set_visualization_mode("driver")
+                if self.viewport.current_scene is None or self.viewport.current_scene.source != "demo":
+                    self.viewport.set_camera_preset("courtyard")
+                self.viewport.set_scene_data(self.data_loader.load_courtyard())
+                self.lbl_status_frame.setText("Parking courtyard")
+                self.lbl_status_source.setText("Source: simulated environment")
+                self.lbl_status_pts.setText("")
+                return
             if self.current_scenario_id and self.current_scenario_id != "default":
                 scene_data = self.data_loader.load_scenario(self.current_scenario_id, self.current_source)
                 self.lbl_status_frame.setText(f"Scenario: {self.current_scenario_id}")
@@ -491,6 +511,8 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
 
     def _on_scenario_changed(self, scenario_id: str):
         self.current_scenario_id = scenario_id if scenario_id != "default" else None
+        if scenario_id == "courtyard" and self.btn_mode_eng.isChecked():
+            self._set_app_mode("surround")
         self._load_current_scene()
 
     # -------------------------------------------------------------------------
@@ -500,10 +522,10 @@ class Clear360ViewerWindow(QtWidgets.QMainWindow):
         key = event.key()
         if key == QtCore.Qt.Key_D:
             # Switch to Driver View
-            self.control_panel.combo_vis_mode.setCurrentIndex(0)
+            self.control_panel.combo_vis_mode.setCurrentIndex(3)
         elif key == QtCore.Qt.Key_E:
             # Switch to Engineering View
-            self.control_panel.combo_vis_mode.setCurrentIndex(3)
+            self._set_app_mode("engineering")
         elif key == QtCore.Qt.Key_R:
             self.viewport.set_camera_preset("reset")
         elif key == QtCore.Qt.Key_1:

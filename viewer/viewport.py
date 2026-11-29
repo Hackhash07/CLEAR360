@@ -36,6 +36,7 @@ class Clear360Viewport(QtWidgets.QWidget):
     obstacle_selected = QtCore.Signal(int)  # Emitted when an obstacle is selected (by ID)
 
     CAMERA_PRESETS = {
+        "courtyard": {"elevation": 23.0, "azimuth": -42.0, "distance": 8.9, "center": (0.0, 0.8, 0.7)},
         "chase": {"elevation": 18.0, "azimuth": -90.0, "distance": 7.5, "center": (0.0, 1.2, 0.7)},
         "front": {"elevation": 14.0, "azimuth": 180.0, "distance": 7.5, "center": (0.0, 1.8, 0.7)},
         "rear": {"elevation": 14.0, "azimuth": 0.0, "distance": 7.5, "center": (0.0, -1.8, 0.7)},
@@ -270,7 +271,8 @@ class Clear360Viewport(QtWidgets.QWidget):
             self.visual_clearance_markers.visible = False
             self.visual_envelope.visible = False
             self.visual_axes.visible = False
-            self.canvas.bgcolor = "#0a0a0e"
+            self.canvas.bgcolor = ("#c0d2d8" if self.current_scene is not None
+                                   and self.current_scene.scenario_id == "courtyard" else "#0a0a0e")
 
         elif self.vis_mode == "surface":
             self.visual_textured_mesh.visible = False
