@@ -38,6 +38,21 @@ class ViewerControlPanel(QtWidgets.QWidget):
         self.setFixedWidth(300)
         self._init_ui()
 
+    def _open_avm(self, custom=False):
+        import subprocess
+        import sys
+        import tempfile
+
+        args = [sys.executable, "-m", "avm.render"]
+        if custom:
+            manifest, _ = QtWidgets.QFileDialog.getOpenFileName(
+                self, "Select calibration alongside camera images", "", "Camera rig (*.json)")
+            if not manifest:
+                return
+            args.extend(["--rig", manifest])
+        output = Path(tempfile.mkdtemp(prefix="clear360-avm-")) / "surround.html"
+        subprocess.Popen(args + ["--output", str(output)], cwd=Path(__file__).resolve().parents[1])
+
     def _open_surround_photos(self):
         path = Path(__file__).with_name("four-camera.html")
         if not QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path))):
@@ -89,6 +104,12 @@ class ViewerControlPanel(QtWidgets.QWidget):
         photo_button = QtWidgets.QPushButton("Open four-camera photos")
         photo_button.clicked.connect(self._open_surround_photos)
         close_views_layout.addWidget(photo_button, 2, 0, 1, 2)
+        orbit = QtWidgets.QPushButton("Open 3D surround demo")
+        orbit.clicked.connect(lambda: self._open_avm())
+        close_views_layout.addWidget(orbit, 3, 0, 1, 2)
+        imported = QtWidgets.QPushButton("Open calibrated camera set")
+        imported.clicked.connect(lambda: self._open_avm(custom=True))
+        close_views_layout.addWidget(imported, 4, 0, 1, 2)
         layout.addWidget(self.grp_close_views)
 
         # ---------------------------------------------------------------------

@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CLEAR360 · Surround</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111a20;color:#f0f5f4;font:16px system-ui}canvas{display:block;width:100vw;height:100vh;touch-action:none;cursor:grab}header,footer{position:fixed;background:#101a20ed;border:1px solid #455359;border-radius:14px;padding:12px 18px;left:16px}header{top:16px}footer{bottom:16px;max-width:calc(100% - 32px)}strong{font-size:20px}small{display:block;color:#b8c8cb;margin-top:4px}button{border:1px solid #577077;background:#233338;color:white;border-radius:8px;padding:7px 11px;margin:3px;cursor:pointer}
+</style><header><strong>CLEAR360 Surround</strong><small id="source"></small></header><footer><nav></nav><small>Drag to orbit · Scroll to zoom · Projected imagery · Obstacle clearance unknown</small></footer>
+<script>/* THREE */</script><script>
+const data=/* DATA */;
+document.querySelector('#source').textContent=data.label;
+const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(49,1,.1,100);
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setPixelRatio(Math.min(devicePixelRatio,1.6));document.body.prepend(gl.domElement);
+scene.background=new THREE.Color(0x172127);cam.up.set(0,0,1);
+function unpack(value,type){return new type(Uint8Array.from(atob(value),c=>c.charCodeAt(0)).buffer)}
+const car=new THREE.BufferGeometry();car.setAttribute('position',new THREE.BufferAttribute(unpack(data.positions,Float32Array),3));car.setAttribute('color',new THREE.BufferAttribute(unpack(data.colors,Uint8Array),3,true));car.setIndex(new THREE.BufferAttribute(unpack(data.indices,Uint32Array),1));car.computeVertexNormals();
+scene.add(new THREE.Mesh(car,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})));
+scene.add(new THREE.AmbientLight(0xffffff,.92));const sun=new THREE.DirectionalLight(0xfff8e9,.65);sun.position.set(-3,-4,9);scene.add(sun);
+const bowl=new THREE.PlaneGeometry(20,24,180,216), pos=bowl.attributes.position;
+for(let i=0;i<pos.count;i++){const d=Math.hypot(Math.max(Math.abs(pos.getX(i))-.9,0),Math.max(Math.abs(pos.getY(i))-2.15,0));pos.setZ(i,Math.min(4.5,.13*Math.max(d-2.8,0)**2)-.012)}
+const tex=new THREE.TextureLoader().load('data:image/jpeg;base64,'+data.atlas,()=>draw());tex.anisotropy=Math.min(8,gl.capabilities.getMaxAnisotropy());
+scene.add(new THREE.Mesh(bowl,new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide})));
+let yaw=2.5,pitch=.72,dist=9;
+function draw(){cam.position.set(dist*Math.sin(yaw)*Math.cos(pitch),dist*Math.cos(yaw)*Math.cos(pitch),.45+dist*Math.sin(pitch));cam.lookAt(0,0,.45);gl.render(scene,cam)}
+function resize(){gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();draw()}onresize=resize;
+for(const [name,a,p] of [['Front',0,.6],['Rear',Math.PI,.6],['Left',-Math.PI/2,.64],['Right',Math.PI/2,.64],['Overhead',Math.PI,1.569]]){const b=document.createElement('button');b.textContent=name;b.onclick=()=>{yaw=a;pitch=p;draw()};document.querySelector('nav').append(b)}
+const canvas=gl.domElement;let last;
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
+canvas.onpointermove=e=>{if(last){yaw+=(e.clientX-last[0])*.008;pitch=Math.max(.29,Math.min(1.569,pitch+(e.clientY-last[1])*.006));last=[e.clientX,e.clientY];draw()}};
+canvas.onlostpointercapture=()=>last=null;
+canvas.onwheel=e=>{e.preventDefault();dist=Math.min(17,Math.max(5,dist*Math.exp(e.deltaY*.001)));draw()};resize();
+</script></html>

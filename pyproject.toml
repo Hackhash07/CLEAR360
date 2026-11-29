@@ -38,6 +38,7 @@ dev = [
 ]
 
 [tool.setuptools.package-data]
+avm = ["*.html", "*.json", "*-LICENSE"]
 viewer = ["four-camera.html", "creta_2022_white.ply", "courtyard/*.npz", "courtyard/*.jpg"]
 
 [tool.setuptools.packages.find]
