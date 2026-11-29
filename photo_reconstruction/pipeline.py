@@ -351,54 +351,67 @@ class PhoneReconstructionPipeline:
         update_progress(60, f"Generating dense 3D point cloud ({preset_cfg['voxel_size']}m voxel)...")
         from photo_reconstruction.depth_helper import IsolatedDepthEstimator
         reg_paths = [img_target_dir / name for name in camera_poses.keys()]
-        depth_maps = IsolatedDepthEstimator.estimate_depths_for_images(reg_paths, session_dir / "depth_cache")
-
-        # Robust per-view SfM-scale depth alignment (held-out validation)
         camera_models = sfm_res.get("camera_models", {})
         sparse_tracks = sfm_res.get("sparse_tracks", {})
-        if depth_maps and camera_models and sparse_tracks:
-            update_progress(65, "Aligning monocular depth scale to SfM coordinate frame (held-out validation)...")
-            from photo_reconstruction.depth_aligner import SfMDepthAligner
-            aligner = SfMDepthAligner(mode="regularized")
-            align_res = aligner.align_depth_maps(
-                depth_maps=depth_maps,
+        surface = None
+        if active_preset in {"standard", "high", "maximum"} and mesh_method is None:
+            from photo_reconstruction.front_surface_stereo import reconstruct
+            update_progress(61, "Matching surface depths across registered photographs...")
+            surface = reconstruct(img_target_dir, camera_models, sparse_tracks)
+        depth_maps = {}
+        if surface is not None:
+            dense_pts, dense_cols = surface.points, surface.colors
+            temp_mesh = o3d.geometry.TriangleMesh(
+                o3d.utility.Vector3dVector(dense_pts), o3d.utility.Vector3iVector(surface.faces))
+            temp_mesh.compute_vertex_normals()
+            dense_norms = np.asarray(temp_mesh.vertex_normals).copy()
+        else:
+            depth_maps = IsolatedDepthEstimator.estimate_depths_for_images(reg_paths, session_dir / "depth_cache")
+
+            # Robust per-view SfM-scale depth alignment (held-out validation)
+            if depth_maps and camera_models and sparse_tracks:
+                update_progress(65, "Aligning monocular depth scale to SfM coordinate frame (held-out validation)...")
+                from photo_reconstruction.depth_aligner import SfMDepthAligner
+                aligner = SfMDepthAligner(mode="regularized")
+                align_res = aligner.align_depth_maps(
+                    depth_maps=depth_maps,
+                    camera_models=camera_models,
+                    sparse_tracks=sparse_tracks,
+                )
+                depth_maps = align_res.aligned_depth_maps
+
+                # Save depth alignment diagnostics
+                align_diag = {
+                    "mode": align_res.mode,
+                    "global_scale": float(align_res.global_scale),
+                    "total_anchors": int(align_res.total_anchors),
+                    "views": {
+                        name: {
+                            "anchors": s.num_anchors,
+                            "scale": float(s.median_scale),
+                            "mad": float(s.mad_scale),
+                            "raw_residual": float(s.raw_residual_median),
+                            "aligned_residual": float(s.aligned_residual_median),
+                            "reduction_pct": float(s.residual_reduction_pct),
+                        }
+                        for name, s in align_res.view_stats.items()
+                    },
+                }
+                with open(session_dir / "depth_alignment_report.json", "w") as f_diag:
+                    json.dump(align_diag, f_diag, indent=2)
+
+            dense_engine = DenseReconstructor(voxel_size=preset_cfg["voxel_size"])
+            mvs_flag = use_mvs if use_mvs is not None else preset_cfg.get("use_mvs_verification", False)
+            dense_pts, dense_cols, dense_norms = dense_engine.reconstruct_dense(
+                image_dir=img_target_dir,
+                camera_poses=camera_poses,
+                depth_maps=depth_maps if depth_maps else None,
+                sparse_points=sparse_pts,
+                sparse_colors=sparse_cols,
+                use_mvs_verification=mvs_flag,
                 camera_models=camera_models,
-                sparse_tracks=sparse_tracks,
+                session_dir=session_dir,
             )
-            depth_maps = align_res.aligned_depth_maps
-
-            # Save depth alignment diagnostics
-            align_diag = {
-                "mode": align_res.mode,
-                "global_scale": float(align_res.global_scale),
-                "total_anchors": int(align_res.total_anchors),
-                "views": {
-                    name: {
-                        "anchors": s.num_anchors,
-                        "scale": float(s.median_scale),
-                        "mad": float(s.mad_scale),
-                        "raw_residual": float(s.raw_residual_median),
-                        "aligned_residual": float(s.aligned_residual_median),
-                        "reduction_pct": float(s.residual_reduction_pct),
-                    }
-                    for name, s in align_res.view_stats.items()
-                },
-            }
-            with open(session_dir / "depth_alignment_report.json", "w") as f_diag:
-                json.dump(align_diag, f_diag, indent=2)
-
-        dense_engine = DenseReconstructor(voxel_size=preset_cfg["voxel_size"])
-        mvs_flag = use_mvs if use_mvs is not None else preset_cfg.get("use_mvs_verification", False)
-        dense_pts, dense_cols, dense_norms = dense_engine.reconstruct_dense(
-            image_dir=img_target_dir,
-            camera_poses=camera_poses,
-            depth_maps=depth_maps if depth_maps else None,
-            sparse_points=sparse_pts,
-            sparse_colors=sparse_cols,
-            use_mvs_verification=mvs_flag,
-            camera_models=camera_models,
-            session_dir=session_dir,
-        )
 
         # Auto-Upright Ground Plane Alignment (Gravity Alignment)
         update_progress(75, "Auto-aligning ground plane and upright orientation...")
@@ -426,7 +439,7 @@ class PhoneReconstructionPipeline:
         # 5. 3D Surface Meshing (M7.3.3 / M7.3.4 Modular Scene Assembly)
         img_dict = {}
         for p in copied_paths:
-            if p.name in camera_models:
+            if surface is None and p.name in camera_models:
                 bgr = cv2.imread(str(p))
                 if bgr is not None:
                     img_dict[p.name] = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -461,7 +474,9 @@ class PhoneReconstructionPipeline:
             except Exception as e:
                 print(f"Notice: Modular assembly fallback: {e}")
 
-        if not textured_ok:
+        if surface is not None:
+            mesh_v, mesh_f, mesh_c, mesh_n = dense_pts, surface.faces, dense_cols, dense_norms
+        elif not textured_ok:
             chosen_method = mesh_method if mesh_method is not None else preset_cfg.get("mesh_method", "poisson")
             update_progress(80, f"Building 3D surface mesh using {chosen_method.upper()} meshing algorithm...")
             mesh_builder = MeshBuilder(method=chosen_method, poisson_depth=preset_cfg["poisson_depth"])
@@ -482,6 +497,18 @@ class PhoneReconstructionPipeline:
                         camera_models[c_name].T_cam_world = np.linalg.inv(camera_poses[c_name])
 
         # 7. Visibility-Aware Photogrammetric Texturing (if not already textured by modular assembler)
+        if surface is not None:
+            from PIL import Image
+            import trimesh
+            MeshBuilder.save_mesh_ply(mesh_v, mesh_f, mesh_c, mesh_ply, normals=mesh_n)
+            visual = trimesh.visual.TextureVisuals(uv=surface.uv, image=Image.fromarray(surface.texture))
+            model = trimesh.Trimesh(mesh_v, mesh_f, visual=visual, process=False)
+            model.export(mesh_obj)
+            (session_dir / "stereo_surface.json").write_text(json.dumps({
+                "reference": surface.reference, "valid_reference_fraction": surface.coverage,
+                "median_relative_anchor_depth_error": surface.anchor_error,
+            }, indent=2))
+            textured_ok = True
         if not textured_ok and img_dict and len(mesh_f) > 0 and camera_models:
             update_progress(92, "Synthesizing visibility-aware UV texture mapping and packed texture atlas...")
             from photo_reconstruction.texture_engine import VisibilityAwareTextureEngine
@@ -577,6 +604,8 @@ class PhoneReconstructionPipeline:
             photo_set=photo_set_report,
             camera_calibration=camera_calibration,
         )
+        if surface is not None:
+            report["surface_scope"] = "reference_visible"
         QualityReportGenerator.save_report_json(report, session_dir / "report.json")
 
         # 8. M7.3.7 Global Camera Pose Graph, Reprojection Validation & Scene Manifest
@@ -618,6 +647,7 @@ class PhoneReconstructionPipeline:
             "session_dir": session_dir,
             "mesh_ply": mesh_ply,
             "mesh_obj": mesh_obj,
+            "mesh_viewer": mesh_obj if surface is not None else mesh_ply,
             "dense_ply": dense_ply,
             "sparse_pts_count": len(sparse_pts),
             "dense_pts_count": len(dense_pts),
@@ -726,7 +756,7 @@ def main():
     print("\n----------------------------------------------------------------")
     if result["success"]:
         rep = result["report"]
-        print("✅ RECONSTRUCTION SUCCESSFUL")
+        print("RECONSTRUCTION FILES GENERATED")
         print(f"  Session Directory   : {result['session_dir']}")
         print(f"  Reconstruction Grade: {rep.get('reconstruction_grade', 'N/A')}")
         print(f"  Registered Cameras  : {rep['image_counts']['registered']} / {rep['image_counts']['uploaded']}")

@@ -1427,7 +1427,12 @@ class PhoneReconstructionPanel(QtWidgets.QWidget):
             else:
                 overlap_status = "CONNECTED"
             quality_label += f" · Camera overlap: {overlap_status}"
-        if preview_only:
+        if result_report.get("surface_scope") == "reference_visible":
+            quality_label = "Surface visible from the reference camera · " + quality_label
+        failed_grade = result_report.get("reconstruction_grade") == "FAILED"
+        if failed_grade:
+            status_prefix = "Reconstruction failed quality checks"
+        elif preview_only:
             quality_label += " · GEOMETRY PREVIEW ONLY — no refinement or texture"
             status_prefix = "Fast geometry preview generated — not a final textured asset"
         else:
@@ -1442,7 +1447,8 @@ class PhoneReconstructionPanel(QtWidgets.QWidget):
             f"{status_prefix}. {backend_label} backend: {session_id}. {quality_label}."
         )
         status_color = (
-            "#38bdf8" if preview_only
+            "#ef4444" if failed_grade
+            else "#38bdf8" if preview_only
             else "#22c55e" if quality_status == "healthy"
             else "#eab308" if quality_status == "review"
             else "#ef4444" if quality_status == "poor"
