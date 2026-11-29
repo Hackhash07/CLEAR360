@@ -11,6 +11,7 @@ import platform
 import shutil
 import subprocess
 import time
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -299,6 +300,54 @@ class OpenMVSBackend:
         )
         self.colmap_bin = colmap_bin or shutil.which("colmap") or "colmap"
 
+    def _select_sparse_model(self, colmap, sparse, text_dir, image_paths, log_file, progress):
+        """Pick a connected model before undistorting images or running dense stereo."""
+        candidates = sorted(
+            (p for p in sparse.iterdir() if p.is_dir() and p.name.isdecimal()),
+            key=lambda p: int(p.name),
+        )
+        if not candidates:
+            raise RuntimeError("COLMAP produced no registered model. Add more overlapping photos.")
+
+        best = None
+        best_rank = None
+        issues = []
+        text_dir.mkdir(parents=True, exist_ok=True)
+        for model in candidates:
+            with TemporaryDirectory(dir=sparse.parent) as temp:
+                export = Path(temp)
+                try:
+                    self._run(
+                        [colmap, "model_converter", "--input_path", str(model),
+                         "--output_path", str(export), "--output_type", "TXT"],
+                        sparse.parent, log_file, progress, 38,
+                        f"Checking camera coverage in COLMAP model {model.name}...",
+                    )
+                    summary = _colmap_registration_summary(
+                        export / "images.txt", image_paths, export / "points3D.txt"
+                    )
+                    _validate_sparse_model_for_dense(summary, len(image_paths))
+                except (RuntimeError, ValueError, FileNotFoundError) as error:
+                    issues.append(f"Model {model.name}: {error}")
+                    continue
+
+                error = summary["mean_reprojection_error_px"]
+                rank = (summary["registered_count"], summary["sparse_point_count"],
+                        -error if error is not None else -float("inf"))
+                if best_rank is None or rank > best_rank:
+                    for file in export.glob("*.txt"):
+                        file.replace(text_dir / file.name)
+                    best_rank = rank
+                    best = model, summary
+
+        if best is None:
+            raise RuntimeError("\n".join(issues))
+        model, summary = best
+        (text_dir / "selected_model.txt").write_text(model.name, encoding="ascii")
+        summary["selected_sparse_model"] = model.name
+        summary["sparse_models_considered"] = len(candidates)
+        return model, summary
+
     def _binary(self, name: str) -> str:
         found = find_openmvs_executable(name, openmvs_dir=self.openmvs_dir)
         if found:
@@ -474,7 +523,6 @@ class OpenMVSBackend:
             sub_resolution_levels = 2
 
         db = work / "database.db"
-        sparse_out = sparse / "0"
         self._run(
             [colmap, "feature_extractor", "--database_path", str(db),
              "--image_path", str(images_dir),
@@ -508,25 +556,11 @@ class OpenMVSBackend:
             mapper_command,
             work, log_file, progress_cb, 34, "Estimating camera poses and sparse 3D structure...",
         )
-        if not sparse_out.exists() or not any(sparse_out.iterdir()):
-            raise RuntimeError("COLMAP produced no registered model. Add more overlapping photos.")
-        # COLMAP's world axes are arbitrary. Export registered camera poses so
-        # a consistent camera-up direction can align the final 3D exports.
         pose_text_dir = work / "sparse_text"
-        pose_text_dir.mkdir(parents=True, exist_ok=True)
-        self._run(
-            [colmap, "model_converter", "--input_path", str(sparse_out),
-             "--output_path", str(pose_text_dir), "--output_type", "TXT"],
-            work, log_file, progress_cb, 38, "Estimating the scene's upright direction...",
+        sparse_out, registration_summary = self._select_sparse_model(
+            colmap, sparse, pose_text_dir, image_paths, log_file, progress_cb
         )
         images_txt = pose_text_dir / "images.txt"
-        if not images_txt.is_file():
-            raise RuntimeError("COLMAP model conversion did not create sparse_text/images.txt.")
-        registration_summary = _colmap_registration_summary(
-            images_txt,
-            image_paths,
-            pose_text_dir / "points3D.txt",
-        )
         registration_summary["camera_calibration"] = camera_mode
         with log_file.open("a", encoding="utf-8") as log:
             log.write(
@@ -534,7 +568,6 @@ class OpenMVSBackend:
                 + json.dumps(registration_summary, sort_keys=True)
                 + "\n"
             )
-        _validate_sparse_model_for_dense(registration_summary, len(image_paths))
 
         self._run(
             [colmap, "image_undistorter", "--image_path", str(images_dir),

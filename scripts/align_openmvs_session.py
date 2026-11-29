@@ -24,7 +24,8 @@ from photo_reconstruction.scene_orientation import (
 def latest_openmvs_session(data_root: Path) -> Path:
     candidates = [
         path for path in data_root.glob("session_*")
-        if (path / "openmvs" / "sparse" / "0").is_dir()
+        if ((path / "openmvs" / "sparse_text" / "images.txt").is_file()
+            or (path / "openmvs" / "sparse" / "0").is_dir())
         and (path / "mesh" / "scene_mesh.obj").is_file()
     ]
     if not candidates:
@@ -64,10 +65,14 @@ def main() -> int:
         )
 
     openmvs_dir = session_dir / "openmvs"
-    sparse_dir = openmvs_dir / "sparse" / "0"
     text_dir = openmvs_dir / "sparse_text"
     images_txt = text_dir / "images.txt"
     if not images_txt.exists():
+        marker_path = text_dir / "selected_model.txt"
+        model_id = marker_path.read_text(encoding="ascii").strip() if marker_path.exists() else "0"
+        if not model_id.isdecimal():
+            raise ValueError(f"Invalid COLMAP model number in {marker_path}")
+        sparse_dir = openmvs_dir / "sparse" / model_id
         colmap = os.environ.get("CLEAR360_COLMAP_BIN") or shutil.which("colmap")
         if not colmap:
             raise FileNotFoundError(

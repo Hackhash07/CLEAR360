@@ -131,3 +131,22 @@ def test_video_extractor_reports_unreadable_video(tmp_path: Path):
 
     with pytest.raises(RuntimeError, match="could not open"):
         VideoFrameExtractor.extract(video, tmp_path / "import_005")
+
+
+def test_blurred_midpoints_recover_sharp_nearby_frames(tmp_path):
+    video = tmp_path / "intermittent_blur.avi"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 8, (400, 320))
+    if not writer.isOpened():
+        pytest.skip("MJPG encoding unavailable")
+    rng = np.random.default_rng(14)
+    for i in range(24):
+        frame = rng.integers(20, 236, (320, 400, 3), dtype=np.uint8)
+        if i % 4 == 2:
+            frame[:] = 128
+        writer.write(frame)
+    writer.release()
+
+    report = VideoFrameExtractor.extract(video, tmp_path / "frames", max_frames=6,
+                                         sample_interval_seconds=0.5)
+    assert report["recovered_frame_count"] == report["saved_frame_count"] == 6
+    assert [frame["timestamp_ms"] for frame in report["frames"]] == list(range(125, 3000, 500))

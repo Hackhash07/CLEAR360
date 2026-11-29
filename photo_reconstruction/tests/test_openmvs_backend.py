@@ -383,3 +383,37 @@ def test_mesh_refinement_is_skipped_only_for_apple_silicon_high():
     assert _should_run_mesh_refinement("standard", apple_silicon=True) is True
     assert _should_run_mesh_refinement("fast", apple_silicon=True) is True
     assert _should_run_mesh_refinement("maximum", apple_silicon=True) is True
+
+
+def test_dense_input_uses_largest_connected_model(tmp_path, monkeypatch):
+    import shutil
+
+    images = [tmp_path / f"{i}.jpg" for i in range(7)]
+    sparse = tmp_path / "sparse"
+    for number, count in enumerate([5, 6, 7]):
+        model = sparse / str(number)
+        model.mkdir(parents=True)
+        poses = [f"{i+1} 1 0 0 0 0 0 0 1 {p.name}\n\n" for i, p in enumerate(images[:count])]
+        (model / "images.txt").write_text("".join(poses))
+        # The final model contains all poses, but its last camera has no shared tracks.
+        track = " ".join(f"{i+1} 0" for i in range(min(count, 6)))
+        (model / "points3D.txt").write_text(
+            "".join(f"{i} 0 0 2 255 255 255 0.3 {track}\n" for i in range(1, 21))
+        )
+
+    def convert(command, *args):
+        src = Path(command[command.index("--input_path")+1])
+        dest = Path(command[command.index("--output_path")+1])
+        for item in src.iterdir():
+            shutil.copy2(item, dest / item.name)
+
+    backend = OpenMVSBackend()
+    monkeypatch.setattr(backend, "_run", convert)
+    text_dir = tmp_path / "sparse_text"
+    chosen, summary = backend._select_sparse_model(
+        "colmap", sparse, text_dir, images, tmp_path / "pipeline.log", None
+    )
+    assert chosen == sparse / "1"
+    assert summary["registered_count"] == 6
+    assert (text_dir / "images.txt").read_bytes() == (chosen / "images.txt").read_bytes()
+    assert (text_dir / "selected_model.txt").read_text() == chosen.name

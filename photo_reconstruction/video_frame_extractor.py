@@ -86,6 +86,23 @@ def _near_duplicate(
     return mean_difference <= mean_difference_threshold
 
 
+def _read_sharp_frame(capture, frame_ids, fps):
+    """Keep the first usable frame in this time window, preferring its midpoint."""
+    reason = "unreadable"
+    for frame_id in frame_ids:
+        if not capture.set(cv2.CAP_PROP_POS_FRAMES, frame_id):
+            if not capture.set(cv2.CAP_PROP_POS_MSEC, frame_id * 1000.0 / fps):
+                continue
+        ok, frame = capture.read()
+        if not ok or frame is None or min(frame.shape[:2]) < MIN_FRAME_DIMENSION:
+            continue
+        quality = ImageQualityAssessor.evaluate(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        if quality["blur_score"] >= ImageQualityAssessor.BLUR_THRESHOLD_WARN:
+            return (frame_id, frame, quality), None
+        reason = "blurry"
+    return None, reason
+
+
 class VideoFrameExtractor:
     """Create up to 40 sharp, timestamped JPEG views from a single video."""
 
@@ -162,34 +179,24 @@ class VideoFrameExtractor:
             previous_gray: np.ndarray | None = None
             previous_hash: int | None = None
 
-            for timestamp in timestamps:
-                requested_frame = min(
-                    source_frame_count - 1,
-                    max(0, int(round(timestamp * fps))),
-                )
-                seek_ok = capture.set(cv2.CAP_PROP_POS_FRAMES, requested_frame)
-                if not seek_ok:
-                    seek_ok = capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000.0)
-                if not seek_ok:
+            recovered_views = 0
+            for slot, timestamp in enumerate(timestamps):
+                # Disjoint frame ranges preserve chronological order even for short clips.
+                first = slot * source_frame_count // len(timestamps)
+                stop = (slot + 1) * source_frame_count // len(timestamps)
+                if stop <= first:
                     skipped_unreadable += 1
                     continue
-
-                ok, frame_bgr = capture.read()
-                if not ok or frame_bgr is None or frame_bgr.size == 0:
-                    skipped_unreadable += 1
+                midpoint = min(stop - 1, max(first, round(timestamp * fps)))
+                step = max(1, min(round(.15 * fps), (stop - first) // 4))
+                candidates = dict.fromkeys((midpoint, max(first, midpoint - step),
+                                            min(stop - 1, midpoint + step)))
+                sample, reason = _read_sharp_frame(capture, candidates, fps)
+                if sample is None:
+                    skipped_blurry += int(reason == "blurry")
+                    skipped_unreadable += int(reason == "unreadable")
                     continue
-
-                frame_height, frame_width = frame_bgr.shape[:2]
-                if min(frame_width, frame_height) < MIN_FRAME_DIMENSION:
-                    skipped_unreadable += 1
-                    continue
-
-                frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-                quality = ImageQualityAssessor.evaluate(frame_rgb)
-                if float(quality.get("blur_score", 0.0)) < ImageQualityAssessor.BLUR_THRESHOLD_WARN:
-                    skipped_blurry += 1
-                    continue
-
+                frame_id, frame_bgr, quality = sample
                 gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
                 frame_hash = _difference_hash(gray)
                 if (
@@ -200,7 +207,8 @@ class VideoFrameExtractor:
                     skipped_near_duplicate += 1
                     continue
 
-                timestamp_ms = int(round(timestamp * 1000.0))
+                recovered_views += int(frame_id != midpoint)
+                timestamp_ms = int(round(frame_id * 1000.0 / fps))
                 filename = f"frame_{len(saved_frames) + 1:03d}_t{timestamp_ms:08d}ms.jpg"
                 frame_path = frames_dir / filename
                 write_ok = cv2.imwrite(
@@ -265,6 +273,7 @@ class VideoFrameExtractor:
                 "height": height,
                 "candidate_frame_count": len(timestamps),
                 "saved_frame_count": len(saved_frames),
+                "recovered_frame_count": recovered_views,
                 "skipped_blurry_count": skipped_blurry,
                 "skipped_near_duplicate_count": skipped_near_duplicate,
                 "skipped_unreadable_count": skipped_unreadable,
