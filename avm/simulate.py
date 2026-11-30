@@ -32,6 +32,8 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--out',type=Path,required=True)
     parser.add_argument('--cameras',type=int,default=8,choices=range(4,17))
+    parser.add_argument('--road-rig', action='store_true', help='Use level 70-degree road cameras to test ground blind spots')
+    parser.add_argument('--down-cameras', action='store_true', help='Add four downward wide-angle parking cameras')
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
     assets=VIEWER/'courtyard'
@@ -42,22 +44,34 @@ def main():
     def trace(center,rays):
         return capture(engine,mesh,geom['uv'],atlas,center,rays)
     w,h=640,480
-    focal=w/(2*np.tan(np.deg2rad(115/2)))
     y,x=np.indices((h,w))
-    rays=np.column_stack(((x.ravel()-w/2)/focal,(y.ravel()-h/2)/focal,np.ones(x.size)))
-    rig=dict(label=f'Simulated parking courtyard · {args.cameras} cameras',cameras=[])
+    mounts=[]
     for i in range(args.cameras):
         yaw=2*np.pi*i/args.cameras
-        pitch=np.deg2rad(32)
         heading=np.array([np.sin(yaw),np.cos(yaw),0])
         center=heading/max(abs(heading[0])/.96,abs(heading[1])/2.17)
-        center[2]=.95
+        center[2]=1.55 if args.road_rig else .95
+        mounts.append((f'camera-{i:02}',center,yaw,0 if args.road_rig else 32,70 if args.road_rig else 115))
+    if args.down_cameras:
+        # Optical centres on the outer face of the simulated body, aimed outward/down.
+        # Use side midpoints so the same lens sees ground by both axles.
+        for name, center, yaw in [
+            ('front',(0,2.17,.82),0), ('rear',(0,-2.17,.82),180),
+            ('left',(-.96,0,.98),-90), ('right',(.96,0,.98),90),
+        ]:
+            mounts.append(('down-'+name,np.array(center),np.deg2rad(yaw),63,145))
+    rig=dict(label=f'Simulated parking courtyard · {len(mounts)} cameras',cameras=[])
+    for stem,center,yaw,pitch_deg,fov_deg in mounts:
+        focal=w/(2*np.tan(np.deg2rad(fov_deg/2)))
+        rays=np.column_stack(((x.ravel()-w/2)/focal,(y.ravel()-h/2)/focal,np.ones(x.size)))
+        pitch=np.deg2rad(pitch_deg)
+        heading=np.array([np.sin(yaw),np.cos(yaw),0])
         right=np.array([np.cos(yaw),-np.sin(yaw),0])
         forward=heading*np.cos(pitch)-[0,0,np.sin(pitch)]
         rotation=np.stack([right,np.cross(forward,right),forward])
         # Camera coordinates are right, down, forward.
         color,_=trace(center,rays@rotation)
-        name=f'camera-{i:02}.jpg'
+        name=stem+'.jpg'
         cv2.imwrite(str(args.out/name),color.reshape(h,w,3))
         rig['cameras'].append(dict(file=name,size=[w,h],model='pinhole',
              intrinsics=[focal,focal,w/2,h/2],world_to_camera=np.column_stack([rotation,-rotation@center]).tolist()))
@@ -76,6 +90,9 @@ def main():
     v=np.rint((12-pts[:,1])/24*(output.shape[0]-1)).astype(int)
     outside=np.hypot(np.maximum(abs(pts[:,0])-.96,0),np.maximum(abs(pts[:,1])-2.17,0))
     ground=(abs(pts[:,2])<.02)&(outside>.1)&(outside<2.8)
+    near=(abs(pts[:,2])<.02)&(outside>.02)&(outside<1.)
+    missing=(output[v,u]==[47,43,39]).all(axis=1)
+    near_missing_fraction=float(missing[near].mean())
     error=np.abs(output[v,u].astype(float)-truth).mean(1)
     # Test a wider grid that reaches 10 m beyond each side.
     gx,gy=np.meshgrid(np.arange(-11,11.01,.1),np.arange(-12.2,12.21,.1))
@@ -88,8 +105,8 @@ def main():
         outward=((gx,gy)[axis]-origin[axis])*np.sign(origin[axis])>=-.03
         visible += outward & (angle<np.pi/2) & (u>=0)&(u<w-1)&(v>=0)&(v<h-1)
     dist=np.hypot(np.maximum(abs(gx)-.96,0),np.maximum(abs(gy)-2.17,0))
-    report=dict(near_ground_samples=int(ground.sum()),mean_absolute_rgb_error=float(error[ground].mean()))
-    for lo,hi in [(0,5),(5,10)]:
+    report=dict(sampled_road_within_1m=int(near.sum()), untextured_fraction_within_1m=near_missing_fraction, near_ground_samples=int(ground.sum()),mean_absolute_rgb_error=float(error[ground].mean()))
+    for lo,hi in [(0,1),(1,2),(0,5),(5,10)]:
         counts=visible[(dist>lo)&(dist<=hi)]
         report[f"ideal_ground_frustum_{lo}_{hi}m"]=dict(one_or_more=float((counts>=1).mean()),two_or_more=float((counts>=2).mean()))
     (args.out/'validation.json').write_text(json.dumps(report,indent=2))

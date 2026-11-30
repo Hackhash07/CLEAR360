@@ -22,3 +22,15 @@ The real demo uses Zhao Liang’s calibration matrices and ground homographies. 
 The simulator ray traces cameras mounted around the perimeter of the existing textured parking courtyard scenario. It exports ordinary camera JPEGs and a calibration manifest. Its reference image and numerical comparison are generated separately. The display process reads only rig data, JPEGs and the ego vehicle. The default simulated layout uses eight cameras with 45-degree yaw spacing, 115-degree horizontal rectilinear field of view, 32-degree downward pitch and 0.95-metre height. The four- and six-camera cases use the same optics and evenly spaced yaw. These are comparison layouts, not measured mounting locations. Ideal ground visibility counts omit occlusion by other objects. The near-ground colour error includes seam, occlusion and sampling effects and does not assess metric depth.
 
 The bowl and blend design follows Texas Instruments’ automotive surround-view description (https://www.ti.com/lit/wp/spry270a/spry270a.pdf). Projecting all pixels onto a road plane stretches tall objects; a curved periphery helps background appearance but cannot locate individual pillars. Correcting their position needs measured depth or synchronized stereo with sufficient overlap, confidence and occlusion handling. That is an outstanding part of the driver experience. Offline projection and interactive display timing must be evaluated separately for live deployment.
+
+### Downward parking cameras
+
+To reproduce the camera coverage comparison, render the same courtyard twice:
+
+```sh
+python avm/simulate.py --road-rig --cameras 6 --out road-only
+python avm/simulate.py --road-rig --cameras 6 --down-cameras --out road-and-down
+python -m avm.render --rig road-and-down/rig.json
+```
+
+The simulated road cameras are level at 1.55 m with a 70° horizontal field of view. Four supplementary 145° horizontal rectilinear cameras point 63° downward at the front and rear face centres (0.82 m high) and side face midpoints (0.98 m high). Each exports an image and calibration through the same pipeline as the outward cameras. The side locations assume clear lines of sight along the exterior. For a real vehicle, calibrate actual lens distortion and check bodywork occlusion. A road-only recording contains no matching downward frames.
