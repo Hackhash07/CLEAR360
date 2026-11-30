@@ -1,0 +1,80 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CLEAR360 · Camera inputs</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#141c22;color:#eef5f7;font:16px system-ui}main{width:min(760px,100%);margin:auto;padding:32px 20px}h1{font-size:32px}p,output{color:#c2d3da}button,label.pick{background:#24444b;border:1px solid #63848c;border-radius:8px;color:white;font:inherit;padding:9px 13px;cursor:pointer;display:inline-block}button:disabled{opacity:.5}section{margin:18px 0}article{display:grid;grid-template-columns:minmax(120px,1fr) 2fr;align-items:center;gap:10px;margin:9px 0}input{max-width:100%}iframe{border:0;width:100%;height:calc(100dvh - 56px)}#bar{padding:6px 12px}output{display:block;margin:10px 0}
+</style>
+<main><h1>Camera photos</h1><p id="rigLabel"></p><label class="pick">Change calibration <input hidden id="cal" type="file" accept=".json"></label>
+<section><label class="pick">Choose photo set <input type="file" multiple hidden id="batch" accept="image/*"></label><p>Matching filenames fill automatically. For other names, choose each camera’s photo below.</p><div id="slots"></div></section>
+<button id="build" disabled>Generate surround view</button><output role="status" id="message"></output></main>
+<div id="result" hidden><div id="bar"><button id="again">New photo set</button></div><iframe title="3D surround view"></iframe></div>
+<script type="application/json" id="bundle">__BUNDLE__</script>
+<script>
+const bundle=JSON.parse(document.querySelector('#bundle').textContent), $=s=>document.querySelector(s);
+let rig, files=[], busy=false;
+function validated(input){
+  if(!Array.isArray(input.cameras)||!input.cameras.length)throw Error('Choose a CLEAR360 rig.json containing cameras.');
+  const names=new Set();
+  const arr=(x,n)=>Array.isArray(x)&&x.length===n&&x.every(Number.isFinite);
+  return {label:String(input.label||'Camera rig'),cameras:input.cameras.map(c=>{
+    if(typeof c.file!=='string'||!c.file||names.has(c.file)||!arr(c.size,2)||!c.size.every(v=>Number.isInteger(v)&&v>0)||!arr(c.intrinsics,4)||c.intrinsics[0]<=0||c.intrinsics[1]<=0||!Array.isArray(c.world_to_camera)||c.world_to_camera.length!==3||!c.world_to_camera.every(r=>arr(r,4))||!['pinhole','fisheye'].includes(c.model)||c.model==='fisheye'&&!arr(c.distortion,4))throw Error('Invalid or duplicate camera in rig.json.');
+    names.add(c.file);
+    const m=c.world_to_camera,[[a,b,d],[e,f,g],[h,i,j]]=m,det=a*(f*j-g*i)-b*(e*j-g*h)+d*(e*i-f*h);
+    if(Math.abs(det)<1e-8)throw Error('Camera calibration is singular.');
+    const inverse=[[f*j-g*i,d*i-b*j,b*g-d*f],[g*h-e*j,a*j-d*h,d*e-a*g],[e*i-f*h,b*h-a*i,a*f-b*e]].map(r=>r.map(v=>v/det));
+    return {...c,inverse,center:inverse.map(r=>-r.reduce((s,v,k)=>s+v*m[k][3],0))};
+  })};
+}
+function ready(){ $('#build').disabled=busy||!rig.cameras.every((_,i)=>files[i]); }
+function slots(){
+  files=[];$('#slots').replaceChildren();$('#rigLabel').textContent=rig.label+' · '+rig.cameras.length+' cameras';
+  rig.cameras.forEach((c,i)=>{
+    const row=document.createElement('article'),name=document.createElement('span'),input=document.createElement('input');
+    name.textContent=c.file;input.type='file';input.accept='image/*';input.setAttribute('aria-label',c.file);
+    input.onchange=()=>{files[i]=input.files[0];ready()};row.append(name,input);$('#slots').append(row);
+  });ready();
+}
+try{rig=validated(JSON.parse(localStorage.getItem('clear360Rig')))}catch{rig=validated(bundle.sample)}
+slots();
+$('#cal').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const candidate=JSON.parse(await f.text());rig=validated(candidate);try{localStorage.setItem('clear360Rig',JSON.stringify(candidate))}catch{}slots();$('#message').textContent='Calibration loaded.'}catch(err){$('#message').textContent=err.message}e.target.value=''};
+$('#batch').onchange=e=>{
+  const all=Array.from(e.target.files);
+  rig.cameras.forEach((c,i)=>{
+    const hits=all.filter(f=>f.name.toLowerCase()===c.file.split('/').pop().toLowerCase());
+    if(hits.length===1){files[i]=hits[0];const transfer=new DataTransfer();transfer.items.add(hits[0]);$('#slots').children[i].querySelector('input').files=transfer.files}
+  });
+  $('#message').textContent=files.filter(Boolean).length+' of '+rig.cameras.length+' assigned.';ready();e.target.value='';
+};
+function bake(cameras){
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(new Blob([bundle.worker],{type:'text/javascript'})), worker=new Worker(url);
+    const finish=()=>{worker.terminate();URL.revokeObjectURL(url)};
+    worker.onmessage=e=>{finish();resolve(e.data)};worker.onerror=e=>{finish();reject(Error(e.message||'Projection failed'))};
+    worker.postMessage(cameras,cameras.map(c=>c.pixels.buffer));
+  });
+}
+$('#build').onclick=async()=>{
+  busy=true;ready();document.querySelectorAll('main input').forEach(el=>el.disabled=true);
+  const frames=[], observations=[];
+  try{
+    for(const [i,c] of rig.cameras.entries()){
+      $('#message').textContent='Reading '+c.file;
+      const url=URL.createObjectURL(files[i]),im=new Image();
+      try{im.src=url;await im.decode();
+        if(im.naturalWidth!==c.size[0]||im.naturalHeight!==c.size[1])throw Error(c.file+' requires '+c.size.join(' × ')+' pixels for this calibration.');
+        const canvas=document.createElement('canvas');canvas.width=c.size[0];canvas.height=c.size[1];
+        canvas.getContext('2d').drawImage(im,0,0);
+        frames.push({...c,pixels:canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data});
+        const scale=Math.min(1,960/Math.max(...c.size));canvas.width=Math.max(1,Math.round(c.size[0]*scale));canvas.height=Math.max(1,Math.round(c.size[1]*scale));canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
+        observations.push({...c,jpeg:canvas.toDataURL('image/jpeg',.93).split(',')[1]});
+      }finally{URL.revokeObjectURL(url)}
+    }
+    $('#message').textContent='Generating surround view…';
+    const atlas=await bake(frames),canvas=document.createElement('canvas');
+    canvas.width=atlas.width;canvas.height=atlas.height;
+    canvas.getContext('2d').putImageData(new ImageData(atlas.pixels,atlas.width,atlas.height),0,0);
+    const data={...bundle.car,label:rig.label,cameras:observations,atlas:canvas.toDataURL('image/jpeg',.94).split(',')[1]};
+    $('iframe').srcdoc=bundle.viewer.replace('/* DATA */',()=>JSON.stringify(data).replaceAll('<','\\u003c'));
+    $('main').hidden=true;$('#result').hidden=false;
+  }catch(err){$('#message').textContent=err.message}finally{busy=false;document.querySelectorAll('main input').forEach(el=>el.disabled=false);ready()}
+};
+$('#again').onclick=()=>{$('iframe').removeAttribute('srcdoc');$('#result').hidden=true;$('main').hidden=false;slots();$('#message').textContent='Choose your next set.'};
+</script></html>

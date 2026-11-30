@@ -34,3 +34,7 @@ python -m avm.render --rig road-and-down/rig.json
 ```
 
 The simulated road cameras are level at 1.55 m with a 70° horizontal field of view. Four supplementary 145° horizontal rectilinear cameras point 63° downward at the front and rear face centres (0.82 m high) and side face midpoints (0.98 m high). Each exports an image and calibration through the same pipeline as the outward cameras. The side locations assume clear lines of sight along the exterior. For a real vehicle, calibrate actual lens distortion and check bodywork occlusion. A road-only recording contains no matching downward frames.
+
+### Reuse the same viewer with new photos
+
+Run `python -m avm.photo_app` once to create CLEAR360-Studio.html. Keep the file and reopen it offline. The four-camera sample calibration is included. For another rig choose Change calibration and select that installation's rig.json. Choose a photo set, assign unmatched filenames to their camera slots, then select Generate surround view. New photo set retains calibration and clears the previous images. The app remembers the rig across launches when local browser storage is available. Photos and rendered views stay in the page and are released when replaced or closed.
