@@ -1,3 +1,10 @@
+function surroundPoint(x,y) {
+  const cx=Math.max(-.9,Math.min(.9,x)), cy=Math.max(-2.15,Math.min(2.15,y));
+  const dx=x-cx, dy=y-cy, distance=Math.hypot(dx,dy);
+  const excess=Math.max(distance-5,0), angle=Math.min(excess,Math.PI/2);
+  const scale=(Math.min(distance,5)+Math.sin(angle))/Math.max(distance,1e-8);
+  return [cx+dx*scale,cy+dy*scale,1-Math.cos(angle)+2.5*Math.max(excess-Math.PI/2,0)];
+}
 /* Sparse-grid calibrated stereo. World is vehicle right, forward, up. */
 function recoverObstacleSurfaces(cameras) {
   const dot = (a,b) => a.reduce((s,v,i)=>s+v*b[i],0);
@@ -126,12 +133,11 @@ function recoverObstacleSurfaces(cameras) {
   const width=400,height=480,keep=new Uint8Array(width*height).fill(255);
   if(patches.length)for(let j=0;j<height;j++)for(let i=0;i<width;i++){
     const x=-10+20*(i+.5)/width,y=12-24*(j+.5)/height;
-    const dist=Math.hypot(Math.max(Math.abs(x)-.9,0),Math.max(Math.abs(y)-2.15,0));
-    const p=[x,y,Math.min(4.5,.13*Math.max(dist-2.8,0)**2)];
+    const p=surroundPoint(x,y);
     let best=0;
     for(const c of cameras){
       const [ox,oy]=c.center;
-      if((Math.abs(ox/.9)>Math.abs(oy/2.15)?(x-ox)*Math.sign(ox):(y-oy)*Math.sign(oy))<-.03)continue;
+      if((Math.abs(ox/.9)>Math.abs(oy/2.15)?(p[0]-ox)*Math.sign(ox):(p[1]-oy)*Math.sign(oy))<-.03)continue;
       const q=project(c,p);if(!q)continue;
       const diff=sub(p,c.center),len=Math.hypot(...diff);
       const margin=Math.min(q[0],q[1],c.w-1-q[0],c.h-1-q[1]);

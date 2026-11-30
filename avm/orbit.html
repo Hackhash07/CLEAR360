@@ -5,27 +5,62 @@
 <script>/* THREE */</script><script>
 const data=/* DATA */;
 document.querySelector('#source').textContent=data.label;
-const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(49,1,.1,100);
+const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(42,1,.1,100);
 const gl=new THREE.WebGLRenderer({antialias:true});gl.setPixelRatio(Math.min(devicePixelRatio,1.6));document.body.prepend(gl.domElement);
 scene.background=new THREE.Color(0x172127);cam.up.set(0,0,1);
 function unpack(value,type){return new type(Uint8Array.from(atob(value),c=>c.charCodeAt(0)).buffer)}
 const car=new THREE.BufferGeometry();car.setAttribute('position',new THREE.BufferAttribute(unpack(data.positions,Float32Array),3));car.setAttribute('color',new THREE.BufferAttribute(unpack(data.colors,Uint8Array),3,true));car.setIndex(new THREE.BufferAttribute(unpack(data.indices,Uint32Array),1));car.computeVertexNormals();
-scene.add(new THREE.Mesh(car,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})));
-scene.add(new THREE.AmbientLight(0xffffff,.92));const sun=new THREE.DirectionalLight(0xfff8e9,.65);sun.position.set(-3,-4,9);scene.add(sun);
+const paint=new THREE.MeshPhongMaterial({vertexColors:true,shininess:64,specular:0x4b5056,
+  combine:THREE.MixOperation,reflectivity:.12,side:THREE.DoubleSide});
+const glass=paint.clone();glass.reflectivity=.34;glass.shininess=95;
+const trim=paint.clone();trim.reflectivity=.025;trim.shininess=12;
+// The PLY encodes materials through vertex colours. Batch triangle indices so
+// capturing environment reflections does not create a draw call per triangle.
+const batches=[[],[],[]], colors=car.attributes.color.array, xyz=car.attributes.position.array;
+for(let i=0;i<car.index.count;i+=3){
+  const ids=Array.from(car.index.array.subarray(i,i+3)), k=3*ids[0];
+  const dark=Math.max(colors[k],colors[k+1],colors[k+2])<115;
+  const window=dark && ids.every(j=>xyz[3*j+2]>.92);
+  batches[window?1:dark?2:0].push(...ids);
+}
+car.setIndex(batches.flat());let start=0;
+batches.forEach((indices,index)=>{car.addGroup(start,indices.length,index);start+=indices.length});
+const vehicle=new THREE.Mesh(car,[paint,glass,trim]);scene.add(vehicle);
+scene.add(new THREE.HemisphereLight(0xf4f7ff,0x918175,.78));const sun=new THREE.DirectionalLight(0xfff5df,.62);sun.position.set(-3,-4,9);scene.add(sun);
 const bowl=new THREE.PlaneGeometry(20,24,180,216), pos=bowl.attributes.position;
-for(let i=0;i<pos.count;i++){const d=Math.hypot(Math.max(Math.abs(pos.getX(i))-.9,0),Math.max(Math.abs(pos.getY(i))-2.15,0));pos.setZ(i,Math.min(4.5,.13*Math.max(d-2.8,0)**2)-.012)}
-const tex=new THREE.TextureLoader().load('data:image/jpeg;base64,'+data.atlas,()=>draw());tex.anisotropy=Math.min(8,gl.capabilities.getMaxAnisotropy());
+function surroundPoint(x,y) {
+  const cx=Math.max(-.9,Math.min(.9,x)), cy=Math.max(-2.15,Math.min(2.15,y));
+  const dx=x-cx, dy=y-cy, distance=Math.hypot(dx,dy);
+  const excess=Math.max(distance-5,0), angle=Math.min(excess,Math.PI/2);
+  const scale=(Math.min(distance,5)+Math.sin(angle))/Math.max(distance,1e-8);
+  return [cx+dx*scale,cy+dy*scale,1-Math.cos(angle)+2.5*Math.max(excess-Math.PI/2,0)];
+}
+for(let i=0;i<pos.count;i++){
+  const [x,y,z]=surroundPoint(pos.getX(i),pos.getY(i));
+  pos.setXYZ(i,x,y,z-.012);
+}
+const tex=new THREE.TextureLoader().load('data:image/jpeg;base64,'+data.atlas,()=>{captureReflections();draw()});tex.anisotropy=Math.min(8,gl.capabilities.getMaxAnisotropy());
 const groundMaterial=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide});
 scene.add(new THREE.Mesh(bowl,groundMaterial));
-let yaw=2.5,pitch=.72,dist=9;
-function draw(){cam.position.set(dist*Math.sin(yaw)*Math.cos(pitch),dist*Math.cos(yaw)*Math.cos(pitch),.45+dist*Math.sin(pitch));cam.lookAt(0,0,.45);gl.render(scene,cam)}
+function captureReflections(){
+  const target=new THREE.WebGLCubeRenderTarget(128);
+  const probe=new THREE.CubeCamera(.1,45,target);
+  probe.position.set(0,0,1.15);
+  vehicle.visible=false;probe.update(gl,scene);vehicle.visible=true;
+  for(const material of vehicle.material){material.envMap=target.texture;material.needsUpdate=true}
+}
+let yaw=-2.54,pitch=.55,dist=7.15;
+function draw(){
+  // Keep the eye inside the photographed shell at all orbit and zoom settings.
+  const radius=Math.min(dist*Math.cos(pitch),6.45);
+  cam.position.set(radius*Math.sin(yaw),radius*Math.cos(yaw),.45+dist*Math.sin(pitch));cam.lookAt(0,0,.45);gl.render(scene,cam)}
 function resize(){gl.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();draw()}onresize=resize;
 for(const [name,a,p] of [['Front',0,.6],['Rear',Math.PI,.6],['Left',-Math.PI/2,.64],['Right',Math.PI/2,.64],['Overhead',Math.PI,1.569]]){const b=document.createElement('button');b.textContent=name;b.onclick=()=>{yaw=a;pitch=p;draw()};document.querySelector('nav').append(b)}
 const canvas=gl.domElement;let last;
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
 canvas.onpointermove=e=>{if(last){yaw+=(e.clientX-last[0])*.008;pitch=Math.max(.29,Math.min(1.569,pitch+(e.clientY-last[1])*.006));last=[e.clientX,e.clientY];draw()}};
 canvas.onlostpointercapture=()=>last=null;
-canvas.onwheel=e=>{e.preventDefault();dist=Math.min(17,Math.max(5,dist*Math.exp(e.deltaY*.001)));draw()};resize();
+canvas.onwheel=e=>{e.preventDefault();dist=Math.min(11,Math.max(5,dist*Math.exp(e.deltaY*.001)));draw()};resize();
 </script><script type="text/plain" id="stereo-worker">
 /* STEREO */
 onmessage = event => postMessage(recoverObstacleSurfaces(event.data));

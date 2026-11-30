@@ -39,9 +39,17 @@ def sample():
 
 
 def surface(x, y):
-    # Preserve the immediate road plane, then rise smoothly toward the periphery.
-    distance = np.hypot(np.maximum(abs(x)-.9, 0), np.maximum(abs(y)-2.15, 0))
-    return np.minimum(4.5, .13 * np.maximum(distance-2.8, 0)**2)
+    # Keep the first five metres outside the footprint planar. A quarter
+    # circle joins the road tangentially to the upright background surface.
+    cx, cy = np.clip(x, -.9, .9), np.clip(y, -2.15, 2.15)
+    dx, dy = x-cx, y-cy
+    distance = np.hypot(dx, dy)
+    excess = np.maximum(distance-5., 0.)
+    angle = np.minimum(excess, np.pi/2)
+    radius = np.minimum(distance, 5.) + np.sin(angle)
+    scale = radius / np.maximum(distance, 1e-8)
+    height = 1. - np.cos(angle) + 2.5 * np.maximum(excess-np.pi/2, 0.)
+    return cx+dx*scale, cy+dy*scale, height
 
 
 def project(x, y, z, cam):
@@ -63,7 +71,7 @@ def project(x, y, z, cam):
 
 def bake(rig, folder, width=1200):
     x,y = np.meshgrid(np.linspace(-10,10,width,dtype='f'), np.linspace(12,-12,round(width*1.2),dtype='f'))
-    z = surface(x,y)
+    x, y, z = surface(x,y)
     total = np.zeros(x.shape + (3,), 'f')
     weights = np.zeros_like(x)
     for cam in rig["cameras"]:
